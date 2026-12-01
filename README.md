@@ -24,6 +24,7 @@ Também cadastra alunos e guarda as medições de cada um num banco de dados na 
 - [Como usar o app](#como-usar-o-app)
 - [Problemas comuns](#problemas-comuns)
 - [Banco de dados (Firebase)](#banco-de-dados-firebase)
+- [API do IMC](#api-do-imc)
 - [Regras do cálculo](#regras-do-cálculo)
 - [Estrutura do projeto](#estrutura-do-projeto)
 - [Organização do código](#organização-do-código)
@@ -35,7 +36,7 @@ Todas as telas principais são acessadas pelo menu flutuante, que abre pelo íco
 | Tela | O que faz | Usa o banco? |
 | --- | --- | --- |
 | **Início** | Boas-vindas, explicação de como abrir o menu e atalhos para as outras telas | Não |
-| **Calcular IMC** | Calculadora rápida: recebe peso e altura e mostra o IMC e a classificação. Com sexo e idade (opcionais), mostra também a gordura corporal estimada | Não |
+| **Calcular IMC** | Calculadora rápida: recebe peso e altura e mostra o IMC e a classificação. Com sexo e idade (opcionais), mostra também a gordura corporal estimada. O cálculo é feito pela [API do IMC](#api-do-imc) | Não (usa a API) |
 | **Alunos** | Lista os alunos cadastrados, com busca pelo nome e o último IMC de cada um | Sim (lê) |
 | ↳ **Novo aluno / Editar aluno** | Cadastro com nome, data de nascimento, sexo, altura padrão e consentimento | Sim (grava) |
 | ↳ **Aluno** | Abas **Medições** (lista com IMC e gordura estimada, editar, apagar) e **Evolução** (gráfico de peso e resumo) | Sim (lê e apaga) |
@@ -74,8 +75,10 @@ O menu também mostra, no rodapé, os nomes dos integrantes.
 | @expo/vector-icons | — | Ícones (Ionicons) |
 | Firebase (Firestore) | 13 | Banco de dados na nuvem, onde ficam os alunos e as medições |
 | expo-file-system e expo-sharing | — | Gerar e compartilhar o arquivo de backup |
+| Node.js e Express | 5 | API do IMC (pasta `api/`), usada pela tela Calcular IMC |
 
-O app não tem servidor próprio: ele conversa direto com o Firebase pela internet.
+Os alunos e as medições vão direto do app para o Firebase pela internet. A tela Calcular IMC
+pede o cálculo para a [API do IMC](#api-do-imc), que é um servidor próprio do projeto.
 
 ## Pré-requisitos
 
@@ -132,6 +135,9 @@ terminal dentro dela, rode `npm install` e faça o passo 4 acima.
 3. Rode `npm install` dentro da pasta.
 
 ## Como executar
+
+Se quiser que a tela Calcular IMC use a API, ligue a API antes, num terminal separado
+(veja [API do IMC](#api-do-imc)). Sem ela o app funciona normalmente.
 
 Na pasta do projeto, inicie o servidor do Expo:
 
@@ -263,6 +269,77 @@ O código do banco fica em `src/data/`:
 | `medicoes.js` | `listarMedicoes`, `buscarMedicao`, `salvarMedicao`, `atualizarMedicao`, `removerMedicao` |
 | `backup.js` | `montarBackup` e `exportarBackup` (arquivo JSON) |
 
+## API do IMC
+
+O projeto tem uma **API REST própria**, feita com **Node.js e Express**, na pasta `api/`.
+Ela recebe peso e altura, calcula o IMC, classifica pela OMS e, se receber sexo e idade,
+estima a gordura corporal. As regras são as mesmas do app (veja [Regras do cálculo](#regras-do-cálculo)).
+
+### Como ligar a API
+
+Num terminal separado (o do Expo continua aberto):
+
+```bash
+cd api
+npm install
+npm start
+```
+
+O terminal mostra `API do App IMC rodando em http://localhost:3000` e, depois, cada pedido
+que chega. O `npm install` só é preciso na primeira vez.
+
+### Rotas
+
+| Rota | O que faz |
+| --- | --- |
+| `GET /` | Mostra o nome da API e as rotas disponíveis |
+| `GET /imc?peso=80&altura=1.75` | Calcula o IMC e a classificação da OMS |
+| `GET /imc?peso=80&altura=1.75&sexo=masculino&idade=27` | Calcula o IMC e também estima a gordura corporal |
+| `GET /tabela` | Tabela de classificação do IMC da OMS |
+
+Dá para testar no navegador do computador: <http://localhost:3000/imc?peso=80&altura=1.75&sexo=masculino&idade=27>
+
+Resposta:
+
+```json
+{
+  "peso": 80,
+  "altura": 1.75,
+  "imc": 26.1,
+  "classificacao": "Sobrepeso",
+  "faixa": "25,0 a 29,9",
+  "gordura": {
+    "sexo": "masculino",
+    "idade": 27,
+    "percentual": 21.3,
+    "classificacao": "Acima do recomendado",
+    "faixaSaudavel": "8% a 19%"
+  }
+}
+```
+
+- A altura pode ir em metros (`1.75` ou `1,75`) ou em centímetros (`175`).
+- `sexo` aceita `feminino` ou `masculino`, e `idade` vai de 18 a 120. Sem os dois,
+  `gordura` volta como `null`.
+- Valores inválidos voltam com o código **400** e uma mensagem em `erro`, por exemplo
+  `{ "erro": "Informe um peso entre 2 e 500 kg." }`. Rota que não existe volta com **404**.
+
+### Como o app usa a API
+
+- Na tela **Calcular IMC**, o botão Calcular chama `calcularImcPelaApi()`
+  (`src/data/imcApi.js`), que faz um `fetch` em `GET /imc`.
+- Embaixo do resultado aparece de onde veio a conta:
+  **"Calculado pela API do App IMC"** ou, se a API estiver desligada,
+  **"API fora do ar: calculado no próprio celular"**. Nesse caso o app faz a mesma conta
+  sozinho, então a tela nunca fica sem resposta.
+- O endereço da API fica em `src/apiConfig.js`:
+
+| Onde o app está rodando | Endereço |
+| --- | --- |
+| Simulador de iPhone | `http://localhost:3000` (já vem assim) |
+| Emulador de Android | `http://10.0.2.2:3000` (já vem assim) |
+| Celular de verdade (Expo Go) | Troque pelo IP do computador na mesma rede Wi-Fi, por exemplo `http://192.168.0.10:3000` |
+
 ## Regras do cálculo
 
 - **Fórmula:** IMC = peso (kg) ÷ (altura (m) × altura (m)).
@@ -321,9 +398,14 @@ MenuFlutuante/
 ├── app.json                        # Configurações do Expo (nome, ícone, etc.)
 ├── package.json                    # Dependências e scripts
 ├── assets/                         # Ícones e imagens do app
+├── api/                            # API do IMC (Node.js + Express)
+│   ├── server.js                   # Servidor e rotas (GET /, /imc, /tabela)
+│   ├── imc.js                      # Regras do cálculo usadas pela API
+│   └── package.json                # Dependências e scripts da API
 └── src/
     ├── firebaseConfig.js           # Chaves do Firebase (fora do GitHub; vem do FireBaseIMCKEY)
     ├── firebaseConfig.example.js   # Modelo do arquivo acima
+    ├── apiConfig.js                # Endereço da API do IMC
     ├── navigation/
     │   ├── DrawerNavigator.js      # Menu flutuante com as 7 telas principais
     │   └── AlunosNavigator.js      # Pilha de telas dos alunos (lista, aluno, cadastro, medição)
@@ -347,7 +429,8 @@ MenuFlutuante/
     │   ├── firebase.js             # Conexão com o Firebase
     │   ├── alunos.js               # Operações com alunos no Firestore
     │   ├── medicoes.js             # Operações com medições no Firestore
-    │   └── backup.js               # Exportação dos dados em JSON
+    │   ├── backup.js               # Exportação dos dados em JSON
+    │   └── imcApi.js               # Chamada à API do IMC (fetch)
     ├── utils/
     │   ├── imc.js                  # Cálculo, validação e classificação do IMC
     │   ├── evolucao.js             # Cálculo da evolução (variação de peso e IMC)

@@ -9,12 +9,34 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 
 import Botao from '../components/Botao';
 import SeletorSexo from '../components/SeletorSexo';
+import { calcularImcPelaApi } from '../data/imcApi';
 import { CORES } from '../theme/cores';
-import { estimarGordura, rotuloSexo } from '../utils/gordura';
-import { avaliarImc, formatarNumero } from '../utils/imc';
+import { CLASSES_GORDURA, estimarGordura, rotuloSexo } from '../utils/gordura';
+import { avaliarImc, classificarImc, formatarNumero } from '../utils/imc';
+
+// Converte a resposta da API para o formato que a tela mostra (com as cores de cada classificação).
+function resultadoDaApi(dados) {
+  const faixa = classificarImc(dados.imc);
+  const gordura = dados.gordura
+    ? {
+        ...dados.gordura,
+        ...CLASSES_GORDURA.find((classe) => classe.classificacao === dados.gordura.classificacao),
+      }
+    : null;
+  return {
+    peso: dados.peso,
+    altura: dados.altura,
+    imc: dados.imc,
+    classificacao: dados.classificacao,
+    cor: faixa.cor,
+    corTexto: faixa.corTexto,
+    gordura,
+  };
+}
 
 export default function CalcularImcScreen({ navigation }) {
   const [peso, setPeso] = useState('');
@@ -23,9 +45,13 @@ export default function CalcularImcScreen({ navigation }) {
   const [erro, setErro] = useState('');
   const [sexo, setSexo] = useState(null);
   const [idade, setIdade] = useState('');
+  const [calculando, setCalculando] = useState(false);
   const alturaRef = useRef(null);
+  // Número do último pedido: se o usuário limpar ou calcular de novo, a resposta antiga é ignorada.
+  const pedidoAtual = useRef(0);
 
-  function calcular() {
+  async function calcular() {
+    if (calculando) return;
     Keyboard.dismiss();
     const avaliacao = avaliarImc(peso, altura);
 
@@ -36,22 +62,45 @@ export default function CalcularImcScreen({ navigation }) {
     }
 
     // Sexo e idade são opcionais: servem só para estimar a gordura corporal.
-    let gordura = null;
+    let anos = null;
     if (idade.trim() !== '') {
-      const anos = Number(idade);
+      anos = Number(idade);
       if (!Number.isInteger(anos) || anos < 18 || anos > 120) {
         setErro('A idade deve ser um número inteiro entre 18 e 120 (ou deixe em branco).');
         setResultado(null);
         return;
       }
-      gordura = estimarGordura(avaliacao.resultado.imc, anos, sexo);
     }
 
     setErro('');
-    setResultado({ ...avaliacao.resultado, gordura, sexo, idade: idade.trim() });
+    setCalculando(true);
+    const pedido = ++pedidoAtual.current;
+    const extras = { sexo, idade: idade.trim() };
+    let novoResultado;
+
+    try {
+      // Primeiro pergunta para a API do projeto.
+      const dados = await calcularImcPelaApi({
+        peso: avaliacao.resultado.peso,
+        altura: avaliacao.resultado.altura,
+        sexo,
+        idade: anos,
+      });
+      novoResultado = { ...resultadoDaApi(dados), ...extras, origem: 'api' };
+    } catch {
+      // API desligada ou sem conexão: faz a mesma conta no próprio celular.
+      const gordura = anos ? estimarGordura(avaliacao.resultado.imc, anos, sexo) : null;
+      novoResultado = { ...avaliacao.resultado, gordura, ...extras, origem: 'celular' };
+    }
+
+    if (pedido !== pedidoAtual.current) return;
+    setResultado(novoResultado);
+    setCalculando(false);
   }
 
   function limpar() {
+    pedidoAtual.current += 1;
+    setCalculando(false);
     setPeso('');
     setAltura('');
     setSexo(null);
@@ -117,7 +166,12 @@ export default function CalcularImcScreen({ navigation }) {
 
           {erro ? <Text style={styles.erro}>{erro}</Text> : null}
 
-          <Botao titulo="Calcular" icone="calculator-outline" onPress={calcular} style={styles.botao} />
+          <Botao
+            titulo={calculando ? 'Calculando...' : 'Calcular'}
+            icone="calculator-outline"
+            onPress={calcular}
+            style={styles.botao}
+          />
           <Botao titulo="Limpar" variante="secundario" onPress={limpar} style={styles.botao} />
         </View>
 
@@ -133,6 +187,18 @@ export default function CalcularImcScreen({ navigation }) {
             <Text style={styles.resultadoDetalhe}>
               Peso {formatarNumero(resultado.peso, 1)} kg · Altura {formatarNumero(resultado.altura, 2)} m
             </Text>
+            <View style={styles.origem}>
+              <Ionicons
+                name={resultado.origem === 'api' ? 'cloud-done-outline' : 'phone-portrait-outline'}
+                size={16}
+                color={CORES.textoSecundario}
+              />
+              <Text style={styles.origemTexto}>
+                {resultado.origem === 'api'
+                  ? 'Calculado pela API do App IMC'
+                  : 'API fora do ar: calculado no próprio celular'}
+              </Text>
+            </View>
 
             {resultado.gordura ? (
               <View style={styles.gordura}>
@@ -240,6 +306,16 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: CORES.textoSecundario,
     marginTop: 8,
+  },
+  origem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 8,
+  },
+  origemTexto: {
+    fontSize: 13,
+    color: CORES.textoSecundario,
   },
   sexo: {
     marginBottom: 12,

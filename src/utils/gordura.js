@@ -24,7 +24,7 @@ const FAIXAS = {
   ],
 };
 
-const CLASSES = [
+export const CLASSES_GORDURA = [
   { classificacao: 'Abaixo do recomendado', cor: '#1E88E5', corTexto: '#1565C0' },
   { classificacao: 'Saudável', cor: '#2E7D32', corTexto: '#2E7D32' },
   { classificacao: 'Acima do recomendado', cor: '#F9A825', corTexto: '#9A6700' },
@@ -52,6 +52,6 @@ export function estimarGordura(imc, idade, sexo) {
   return {
     percentual,
     faixaSaudavel: `${inicioSaudavel}% a ${inicioAcima - 1}%`,
-    ...CLASSES[indice],
+    ...CLASSES_GORDURA[indice],
   };
 }
